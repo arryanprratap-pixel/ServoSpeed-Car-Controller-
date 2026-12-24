@@ -354,32 +354,62 @@ fun BluetoothDevicePickerDialog(
                     }
                 }
 
-                // Active link or last-used module reconnect banner
+                // Active link / connecting stage banner with live timer + TX/RX stats
                 if (state.isConnectedOrSim || state.connectionStatus == ConnectionStatus.CONNECTING) {
+                    val isLinking = state.connectionStatus == ConnectionStatus.CONNECTING
+                    val mins = state.connectedDurationSec / 60
+                    val secs = state.connectedDurationSec % 60
+                    val timerStr = "%02d:%02d".format(mins, secs)
+
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.primary.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isLinking) accent.warning.copy(alpha = 0.14f) else colors.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, if (isLinking) accent.warning.copy(alpha = 0.6f) else colors.primary.copy(alpha = 0.6f)),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (isLinking) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 2.dp,
+                                            color = accent.warning,
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.primary),
+                                        )
+                                    }
+                                    Text(
+                                        text = state.connectedDeviceName ?: "Active",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isLinking) accent.warning else colors.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Text(
-                                    text = state.connectedDeviceName ?: "Active",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.primary,
-                                )
-                                Text(
-                                    text = state.connectedDeviceAddress ?: state.connectionStatus.name,
+                                    text = if (isLinking) {
+                                        state.connectionStage ?: "Opening RFCOMM…"
+                                    } else {
+                                        "$timerStr  •  TX ${state.txPacketCount}  •  RX ${state.rxPacketCount}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            Spacer(Modifier.width(8.dp))
                             OutlinedButton(
                                 onClick = onDisconnect,
                                 border = BorderStroke(1.dp, accent.danger),
@@ -391,7 +421,7 @@ fun BluetoothDevicePickerDialog(
                     }
                 } else if (!state.lastDeviceAddress.isNullOrBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = colors.surfaceVariant,
                         border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
                     ) {
@@ -411,7 +441,7 @@ fun BluetoothDevicePickerDialog(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = state.lastDeviceAddress,
+                                    text = "${state.lastDeviceAddress}  •  Last paired",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
                                 )
@@ -435,13 +465,17 @@ fun BluetoothDevicePickerDialog(
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .heightIn(min = 90.dp, max = 180.dp),
+                        .heightIn(min = 90.dp, max = 185.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (state.pairedDevices.isEmpty() && state.discoveredDevices.isEmpty()) {
                         item {
                             Text(
-                                text = strings.noPairedDevices,
+                                text = if (state.isScanning) {
+                                    "Searching nearby radio for HC-05 / HC-06 / ESP32 modules…"
+                                } else {
+                                    strings.noPairedDevices
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 12.dp),
@@ -452,12 +486,17 @@ fun BluetoothDevicePickerDialog(
                             item {
                                 Text(
                                     text = strings.pairedDevices,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = colors.primary,
                                 )
                             }
                             items(state.pairedDevices, key = { "p_${it.address}" }) { device ->
-                                DeviceRowItem(device = device, onClick = { onSelectDevice(device) })
+                                DeviceRowItem(
+                                    device = device,
+                                    isConnecting = state.connectingAddress == device.address,
+                                    isConnected = state.connectedDeviceAddress == device.address && state.connectionStatus == ConnectionStatus.CONNECTED,
+                                    onClick = { onSelectDevice(device) },
+                                )
                             }
                         }
                         if (state.discoveredDevices.isNotEmpty()) {
@@ -465,12 +504,17 @@ fun BluetoothDevicePickerDialog(
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = strings.nearbyDevices,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = colors.primary,
                                 )
                             }
                             items(state.discoveredDevices, key = { "d_${it.address}" }) { device ->
-                                DeviceRowItem(device = device, onClick = { onSelectDevice(device) })
+                                DeviceRowItem(
+                                    device = device,
+                                    isConnecting = state.connectingAddress == device.address,
+                                    isConnected = state.connectedDeviceAddress == device.address && state.connectionStatus == ConnectionStatus.CONNECTED,
+                                    onClick = { onSelectDevice(device) },
+                                )
                             }
                         }
                     }
@@ -535,6 +579,8 @@ fun BluetoothDevicePickerDialog(
 @Composable
 private fun DeviceRowItem(
     device: BluetoothDeviceUi,
+    isConnecting: Boolean,
+    isConnected: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -542,10 +588,17 @@ private fun DeviceRowItem(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
-        color = colors.surfaceVariant,
-        border = BorderStroke(1.dp, accent.panelBorder),
+            .clickable(enabled = !isConnecting, onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = if (isConnected) colors.primary.copy(alpha = 0.14f) else colors.surfaceVariant,
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                isConnected -> colors.primary
+                device.chipTag != null -> colors.primary.copy(alpha = 0.45f)
+                else -> accent.panelBorder
+            },
+        ),
     ) {
         Row(
             modifier = Modifier
@@ -553,34 +606,104 @@ private fun DeviceRowItem(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Memory,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(20.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isConnecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Memory,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
             Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = device.name,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = device.name,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (device.chipTag != null) {
+                        Text(
+                            text = device.chipTag,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
+                            color = colors.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.primary.copy(alpha = 0.16f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
                 Text(
                     text = device.address,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
             }
-            if (device.isBonded) {
-                Text(
-                    text = "PAIRED",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.primary,
-                )
+
+            // Real RSSI signal bars (when discovered) + status label
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (device.rssi != null) {
+                    RssiSignalBars(rssiDbm = device.rssi)
+                    Text(
+                        text = "${device.rssi} dBm",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        color = colors.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = when {
+                            isConnected -> "LINKED"
+                            device.isBonded -> "PAIRED"
+                            else -> "TAP TO PAIR"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
+                        color = if (isConnected || device.isBonded) colors.primary else accent.warning,
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun RssiSignalBars(rssiDbm: Int) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.outlineVariant
+    val level = when {
+        rssiDbm >= -58 -> 4
+        rssiDbm >= -70 -> 3
+        rssiDbm >= -82 -> 2
+        else -> 1
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        for (i in 1..4) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height((4 + i * 3).dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(if (i <= level) activeColor else inactiveColor.copy(alpha = 0.45f)),
+            )
         }
     }
 }

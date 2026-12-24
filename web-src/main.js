@@ -2,14 +2,23 @@
 
 const BLE_UART_SERVICES = [
   '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART (ESP32 BLE)
-  '0000ffe0-0000-1000-8000-00805f9b34fb', // HM-10 / AT-09 / MLT-BT05
-  '0000fff0-0000-1000-8000-00805f9b34fb',
+  '0000ffe0-0000-1000-8000-00805f9b34fb', // HM-10 / HM-11 / AT-09 / MLT-BT05 / CC2541
+  '0000fff0-0000-1000-8000-00805f9b34fb', // JDY-08 / JDY-23 transparent UART
+  '0000abf0-0000-1000-8000-00805f9b34fb', // ESP32 SPP-over-BLE demo
 ];
 const BLE_TX_CHARS = [
   '6e400002-b5a3-f393-e0a9-e50e24dcca9e',
   '0000ffe1-0000-1000-8000-00805f9b34fb',
   '0000fff1-0000-1000-8000-00805f9b34fb',
+  '0000abf1-0000-1000-8000-00805f9b34fb',
 ];
+const BLE_RX_CHARS = [
+  '6e400003-b5a3-f393-e0a9-e50e24dcca9e',
+  '0000ffe1-0000-1000-8000-00805f9b34fb',
+  '0000fff1-0000-1000-8000-00805f9b34fb',
+  '0000abf2-0000-1000-8000-00805f9b34fb',
+];
+let wakeLock = null;
 
 const I18N = {
   en: {
@@ -275,7 +284,43 @@ function updateBtBadge() {
   }
 }
 
+async function acquireWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch {}
+}
+
+async function releaseWakeLock() {
+  try {
+    if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+
+async function disconnectBle() {
+  if (state.bleChar) {
+    try { sendPacket(state.cfg.stop || 'S'); } catch {}
+  }
+  try {
+    if (state.bleDevice?.gatt?.connected) state.bleDevice.gatt.disconnect();
+  } catch {}
+  state.bleChar = null;
+  state.bleDevice = null;
+  await releaseWakeLock();
+  updateBtBadge();
+  $('bt-enable').textContent = I18N[state.language]?.enable || 'CONNECT';
+  addLog('SYS', 'BLE disconnected (STOP sent)');
+  showToast('Disconnected');
+}
+
 async function connectWebBluetooth() {
+  if (state.bleChar) {
+    await disconnectBle();
+    $('bt-modal').classList.add('hidden');
+    return;
+  }
   if (!navigator.bluetooth) {
     showToast('Web Bluetooth needs Chrome on Android / Desktop');
     addLog('SYS', 'Web Bluetooth API unavailable in this browser');
@@ -283,7 +328,7 @@ async function connectWebBluetooth() {
     return;
   }
   try {
-    addLog('SYS', 'Requesting BLE RC device…');
+    addLog('SYS', 'Opening mobile Bluetooth scanner…');
     const device = await navigator.bluetooth.requestDevice({
       acceptAllDevices: true,
       optionalServices: BLE_UART_SERVICES,
@@ -291,11 +336,14 @@ async function connectWebBluetooth() {
     device.addEventListener('gattserverdisconnected', () => {
       state.bleChar = null;
       state.bleDevice = null;
+      releaseWakeLock();
       updateBtBadge();
-      addLog('SYS', 'BLE device disconnected');
-      showToast('Disconnected');
+      $('bt-enable').textContent = I18N[state.language]?.enable || 'CONNECT';
+      addLog('SYS', 'BLE link lost');
+      showToast('Link lost');
     });
     const server = await device.gatt.connect();
+    let activeSvc = null;
     let txChar = null;
     for (const svcUuid of BLE_UART_SERVICES) {
       try {
@@ -303,6 +351,7 @@ async function connectWebBluetooth() {
         for (const chUuid of BLE_TX_CHARS) {
           try {
             txChar = await svc.getCharacteristic(chUuid);
+            activeSvc = svc;
             break;
           } catch {}
         }
@@ -310,19 +359,49 @@ async function connectWebBluetooth() {
       } catch {}
     }
     if (!txChar) throw new Error('UART TX characteristic not found on device');
+
+    // Subscribe to live RX telemetry notifications if exposed
+    if (activeSvc) {
+      for (const rxUuid of BLE_RX_CHARS) {
+        try {
+          const rxChar = await activeSvc.getCharacteristic(rxUuid);
+          if (rxChar.properties.notify) {
+            await rxChar.startNotifications();
+            rxChar.addEventListener('characteristicvaluechanged', (ev) => {
+              const text = new TextDecoder().decode(ev.target.value).trim();
+              if (text) addLog('RX', text);
+            });
+            break;
+          }
+        } catch {}
+      }
+    }
+
     state.bleDevice = device;
     state.bleChar = txChar;
     state.simMode = false;
     $('opt-sim').checked = false;
+    await acquireWakeLock();
     updateBtBadge();
-    addLog('SYS', `Connected to ${device.name || 'BLE RC Car'}`);
+    $('bt-enable').textContent = 'DISCONNECT';
+    addLog('SYS', `Linked to ${device.name || 'BLE RC Car'} (RX active)`);
     showToast(`Linked: ${device.name || 'BLE Car'}`);
     $('bt-modal').classList.add('hidden');
   } catch (err) {
     addLog('SYS', err?.message || 'Bluetooth cancelled');
-    showToast(err?.name === 'NotFoundError' ? 'Connection cancelled' : 'Connection failed');
+    showToast(err?.name === 'NotFoundError' ? 'Scan cancelled' : 'Connection failed');
   }
 }
+
+// Safety failsafe: auto-stop RC car if mobile browser goes into background
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state.bleChar) {
+    state.fwd = false; state.back = false; state.left = false; state.right = false;
+    state.activeToken = state.cfg.stop || 'S';
+    sendPacket(state.activeToken);
+    updateDriveUi('STOP', false, false);
+  }
+});
 
 function applyLanguage(lang) {
   state.language = lang;

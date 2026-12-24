@@ -186,6 +186,32 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
+            bluetoothManager.connectionStage.collect { stage ->
+                _uiState.update { it.copy(connectionStage = stage) }
+            }
+        }
+        viewModelScope.launch {
+            bluetoothManager.connectingAddress.collect { addr ->
+                _uiState.update { it.copy(connectingAddress = addr) }
+            }
+        }
+        viewModelScope.launch {
+            bluetoothManager.connectedSinceMs.collect { since ->
+                _uiState.update { it.copy(connectedSinceMs = since, connectedDurationSec = 0) }
+            }
+        }
+        // Live 1-second session timer while actively connected
+        viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                val since = _uiState.value.connectedSinceMs
+                if (since != null && _uiState.value.connectionStatus == ConnectionStatus.CONNECTED) {
+                    val secs = ((System.currentTimeMillis() - since) / 1000L).toInt().coerceAtLeast(0)
+                    _uiState.update { it.copy(connectedDurationSec = secs) }
+                }
+            }
+        }
+        viewModelScope.launch {
             bluetoothManager.pairedDevices.collect { list ->
                 _uiState.update { it.copy(pairedDevices = list) }
             }
@@ -218,6 +244,7 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch {
             bluetoothManager.rxMessages.collect { msg ->
+                _uiState.update { it.copy(rxPacketCount = it.rxPacketCount + 1) }
                 appendLog("RX", msg)
             }
         }

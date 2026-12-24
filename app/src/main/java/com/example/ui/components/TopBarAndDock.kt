@@ -237,10 +237,15 @@ fun TopRightControlCluster(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Plug / Connection status button
+            // Plug / Connection status button with live pulse feedback
+            val isConnecting = connectionStatus == ConnectionStatus.CONNECTING
             HudCircleButton(
-                active = isLinked || isSim,
-                activeColor = if (isSim) accent.warning else colors.primary,
+                active = isLinked || isSim || isConnecting,
+                activeColor = when {
+                    isConnecting -> accent.warning
+                    isSim -> accent.warning
+                    else -> colors.primary
+                },
                 hapticsEnabled = hapticsEnabled,
                 contentDescription = stringResource(R.string.cd_bt_connection),
                 testTag = "bt_connection_button",
@@ -248,12 +253,30 @@ fun TopRightControlCluster(
             ) { tint ->
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (isLinked || isSim) Icons.Rounded.Power else Icons.Rounded.PowerOff,
+                        imageVector = if (isLinked || isSim || isConnecting) Icons.Rounded.Power else Icons.Rounded.PowerOff,
                         contentDescription = null,
                         tint = tint,
                         modifier = Modifier.size(22.dp),
                     )
-                    if (!isLinked && !isSim) {
+                    if (isLinked) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 5.dp, y = 3.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(colors.primary),
+                        )
+                    } else if (isConnecting) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 5.dp, y = 3.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(accent.warning),
+                        )
+                    } else if (!isSim) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)

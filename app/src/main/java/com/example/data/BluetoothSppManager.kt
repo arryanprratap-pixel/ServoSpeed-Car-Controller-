@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -37,20 +38,22 @@ import java.io.OutputStream
 import java.util.UUID
 
 /**
- * Production-grade Bluetooth Classic SPP (RFCOMM) manager for HC-05, HC-06,
- * and ESP32 Bluetooth Serial RC cars.
+ * High-reliability mobile Bluetooth Classic SPP (RFCOMM) manager for HC-05, HC-06,
+ * JDY-31, and ESP32 RC cars.
  *
- * Features:
- * - Secure -> Insecure -> Channel-1 RFCOMM fallback for broad HC-05/06 compatibility
- * - Thread-safe Mutex-serialized writes so PWM speed packets never interleave
- * - Live adapter state, discovery, and bond-state tracking
- * - Connection timeout guard
+ * Includes:
+ * - Real RSSI signal strength tracking (dBm) sorted strongest-first
+ * - One-tap auto-pair (`createBond`) + auto-connect on bond completion
+ * - Secure -> Insecure -> Channel-1 RFCOMM fallback with live connection stages
+ * - Safe failsafe STOP command flush before disconnect
+ * - Mutex-serialized writes so multi-touch & 0-255 PWM packets never corrupt
  */
 class BluetoothSppManager(private val context: Context) {
 
     companion object {
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
-        private const val CONNECT_TIMEOUT_MS = 9000L
+        private const val CONNECT_TIMEOUT_MS = 9500L
+        private const val MAX_AUTO_RETRIES = 2
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -67,15 +70,28 @@ class BluetoothSppManager(private val context: Context) {
     private var readerJob: Job? = null
     private var connectJob: Job? = null
     private var receiverRegistered = false
+    private var pendingAutoConnectAddress: String? = null
+    private var userRequestedDisconnect = false
+    private var lastAttemptedDevice: BluetoothDeviceUi? = null
+    private var retryCount = 0
 
     private val _connectionStatus = MutableStateFlow(ConnectionStatus.DISCONNECTED)
     val connectionStatus: StateFlow<ConnectionStatus> = _connectionStatus.asStateFlow()
+
+    private val _connectionStage = MutableStateFlow<String?>(null)
+    val connectionStage: StateFlow<String?> = _connectionStage.asStateFlow()
 
     private val _connectedName = MutableStateFlow<String?>(null)
     val connectedName: StateFlow<String?> = _connectedName.asStateFlow()
 
     private val _connectedAddress = MutableStateFlow<String?>(null)
     val connectedAddress: StateFlow<String?> = _connectedAddress.asStateFlow()
+
+    private val _connectingAddress = MutableStateFlow<String?>(null)
+    val connectingAddress: StateFlow<String?> = _connectingAddress.asStateFlow()
+
+    private val _connectedSinceMs = MutableStateFlow<Long?>(null)
+    val connectedSinceMs: StateFlow<Long?> = _connectedSinceMs.asStateFlow()
 
     private val _pairedDevices = MutableStateFlow<List<BluetoothDeviceUi>>(emptyList())
     val pairedDevices: StateFlow<List<BluetoothDeviceUi>> = _pairedDevices.asStateFlow()
@@ -98,6 +114,19 @@ class BluetoothSppManager(private val context: Context) {
     private val _connectedEvent = MutableSharedFlow<BluetoothDeviceUi>(extraBufferCapacity = 4)
     val connectedEvent: SharedFlow<BluetoothDeviceUi> = _connectedEvent.asSharedFlow()
 
+    private fun detectChipTag(name: String): String? {
+        val u = name.uppercase()
+        return when {
+            u.contains("HC-05") || u.contains("HC05") -> "HC-05"
+            u.contains("HC-06") || u.contains("HC06") -> "HC-06"
+            u.contains("ESP32") -> "ESP32"
+            u.contains("JDY") -> "JDY-SPP"
+            u.contains("BT04") || u.contains("BT-04") -> "BT04"
+            u.contains("RC") || u.contains("CAR") || u.contains("BOT") -> "RC CAR"
+            else -> null
+        }
+    }
+
     private val discoveryReceiver = object : BroadcastReceiver() {
         @SuppressLint("MissingPermission")
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -105,28 +134,67 @@ class BluetoothSppManager(private val context: Context) {
                 BluetoothDevice.ACTION_FOUND -> {
                     val device: BluetoothDevice? = extractDevice(intent)
                     if (device != null && hasConnectPermissions()) {
-                        val name = runCatching { device.name }.getOrNull()
+                        val rawName = runCatching { device.name }.getOrNull()
+                        val displayName = rawName?.takeIf { it.isNotBlank() }
+                            ?: "RC Module (${device.address.takeLast(5)})"
                         val bonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
+                        val rawRssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE)
+                        val rssi = if (rawRssi != Short.MIN_VALUE) rawRssi.toInt() else null
+
                         val ui = BluetoothDeviceUi(
-                            name = name?.takeIf { it.isNotBlank() } ?: "RC Module (${device.address.takeLast(5)})",
+                            name = displayName,
                             address = device.address,
                             isBonded = bonded,
+                            rssi = rssi,
+                            chipTag = detectChipTag(displayName),
                         )
-                        val existing = _discoveredDevices.value
-                        if (existing.none { it.address == ui.address }) {
-                            _discoveredDevices.value = existing + ui
+
+                        // Update live RSSI if already seen; sort strongest signal & RC chips first
+                        val mutable = _discoveredDevices.value.toMutableList()
+                        val idx = mutable.indexOfFirst { it.address == ui.address }
+                        if (idx >= 0) {
+                            mutable[idx] = ui
+                        } else {
+                            mutable.add(ui)
                         }
+                        mutable.sortWith(
+                            compareByDescending<BluetoothDeviceUi> { it.chipTag != null }
+                                .thenByDescending { it.rssi ?: -120 }
+                                .thenBy { it.name.lowercase() },
+                        )
+                        _discoveredDevices.value = mutable
                     }
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
-                    val device = extractDevice(intent)
+                    val device = extractDevice(intent) ?: return
                     val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
-                    if (bondState == BluetoothDevice.BOND_BONDED && device != null) {
-                        refreshPairedDevices()
-                        val name = runCatching { device.name }.getOrNull() ?: device.address
-                        _systemEvents.tryEmit("Paired with $name")
-                        // Automatically remove from nearby list now that it is paired
-                        _discoveredDevices.value = _discoveredDevices.value.filterNot { it.address == device.address }
+                    val devName = runCatching { device.name }.getOrNull() ?: device.address
+                    when (bondState) {
+                        BluetoothDevice.BOND_BONDED -> {
+                            refreshPairedDevices()
+                            _discoveredDevices.value = _discoveredDevices.value.filterNot { it.address == device.address }
+                            _systemEvents.tryEmit("Paired with $devName")
+                            if (pendingAutoConnectAddress == device.address) {
+                                pendingAutoConnectAddress = null
+                                connectTo(
+                                    BluetoothDeviceUi(
+                                        name = devName,
+                                        address = device.address,
+                                        isBonded = true,
+                                        chipTag = detectChipTag(devName),
+                                    ),
+                                )
+                            }
+                        }
+                        BluetoothDevice.BOND_NONE -> {
+                            if (pendingAutoConnectAddress == device.address) {
+                                pendingAutoConnectAddress = null
+                                _connectingAddress.value = null
+                                _connectionStage.value = null
+                                _connectionStatus.value = ConnectionStatus.DISCONNECTED
+                                _systemEvents.tryEmit("Pairing cancelled — check PIN (usually 1234 or 0000)")
+                            }
+                        }
                     }
                 }
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
@@ -142,7 +210,7 @@ class BluetoothSppManager(private val context: Context) {
                         BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
                             _adapterEnabled.value = false
                             _isScanning.value = false
-                            disconnect("Bluetooth turned off")
+                            disconnect(reason = "Bluetooth turned off")
                         }
                     }
                 }
@@ -167,10 +235,6 @@ class BluetoothSppManager(private val context: Context) {
 
     fun isBluetoothEnabled(): Boolean = runCatching { bluetoothAdapter?.isEnabled == true }.getOrDefault(false)
 
-    /**
-     * Permissions needed to connect & scan on Android 12+ (API 31+).
-     * Empty on Android 7–11 where install-time Bluetooth permissions apply.
-     */
     fun requiredRuntimePermissions(): Array<String> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             arrayOf(
@@ -182,9 +246,6 @@ class BluetoothSppManager(private val context: Context) {
         }
     }
 
-    /**
-     * Legacy location permission needed strictly for device discovery on Android 7–11.
-     */
     fun requiredScanPermissions(): Array<String> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             arrayOf(
@@ -228,17 +289,17 @@ class BluetoothSppManager(private val context: Context) {
             bluetoothAdapter?.bondedDevices
                 ?.map {
                     val devName = runCatching { it.name }.getOrNull()
+                    val displayName = devName?.takeIf { n -> n.isNotBlank() } ?: "RC Module (${it.address.takeLast(5)})"
                     BluetoothDeviceUi(
-                        name = devName?.takeIf { n -> n.isNotBlank() } ?: "RC Module (${it.address.takeLast(5)})",
+                        name = displayName,
                         address = it.address,
                         isBonded = true,
+                        chipTag = detectChipTag(displayName),
                     )
                 }
                 ?.sortedWith(
-                    compareByDescending<BluetoothDeviceUi> {
-                        val lower = it.name.lowercase()
-                        lower.contains("hc-") || lower.contains("esp") || lower.contains("car") || lower.contains("rc") || lower.contains("bot")
-                    }.thenBy { it.name.lowercase() },
+                    compareByDescending<BluetoothDeviceUi> { it.chipTag != null }
+                        .thenBy { it.name.lowercase() },
                 )
                 .orEmpty()
         }.getOrDefault(emptyList())
@@ -261,7 +322,7 @@ class BluetoothSppManager(private val context: Context) {
             val started = bluetoothAdapter?.startDiscovery() == true
             _isScanning.value = started
             if (started) {
-                _systemEvents.tryEmit("Scanning for nearby HC-05 / HC-06 / ESP32…")
+                _systemEvents.tryEmit("Scanning radio for HC-05 / HC-06 / ESP32…")
             } else {
                 _systemEvents.tryEmit("Unable to start scan. Check Bluetooth & try again.")
             }
@@ -278,8 +339,12 @@ class BluetoothSppManager(private val context: Context) {
         _isScanning.value = false
     }
 
+    /**
+     * If unpaired, initiates Android bonding (`createBond`) and auto-connects the moment
+     * pairing succeeds. If already paired, opens SPP RFCOMM immediately.
+     */
     @SuppressLint("MissingPermission")
-    fun connectTo(deviceUi: BluetoothDeviceUi) {
+    fun connectTo(deviceUi: BluetoothDeviceUi, isRetry: Boolean = false) {
         if (!isBluetoothEnabled()) {
             _systemEvents.tryEmit("Enable Bluetooth to connect.")
             return
@@ -289,73 +354,105 @@ class BluetoothSppManager(private val context: Context) {
             return
         }
         stopScan()
+        if (!isRetry) {
+            retryCount = 0
+            userRequestedDisconnect = false
+        }
+        lastAttemptedDevice = deviceUi
+
+        val remote = runCatching { bluetoothAdapter?.getRemoteDevice(deviceUi.address) }.getOrNull()
+        if (remote == null) {
+            _systemEvents.tryEmit("Bluetooth device address unavailable.")
+            return
+        }
+
+        // One-tap auto-pair for newly discovered HC-05/HC-06/ESP32 modules
+        val bonded = runCatching { remote.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(deviceUi.isBonded)
+        if (!bonded) {
+            pendingAutoConnectAddress = deviceUi.address
+            _connectingAddress.value = deviceUi.address
+            _connectionStatus.value = ConnectionStatus.CONNECTING
+            _connectionStage.value = "Pairing with ${deviceUi.name} (PIN: 1234 / 0000)…"
+            _systemEvents.tryEmit("Pairing with ${deviceUi.name}…")
+            val started = runCatching { remote.createBond() }.getOrDefault(false)
+            if (!started) {
+                pendingAutoConnectAddress = null
+                _connectingAddress.value = null
+                _connectionStage.value = null
+                _connectionStatus.value = ConnectionStatus.DISCONNECTED
+                _systemEvents.tryEmit("Tap BT SETTINGS to pair ${deviceUi.name} manually.")
+            }
+            return
+        }
+
         connectJob?.cancel()
-        disconnect(silent = true)
+        disconnect(silent = true, sendStopToken = null)
 
         _connectionStatus.value = ConnectionStatus.CONNECTING
+        _connectingAddress.value = deviceUi.address
         _connectedName.value = deviceUi.name
         _connectedAddress.value = deviceUi.address
-        _systemEvents.tryEmit("Connecting to ${deviceUi.name}…")
+        _connectionStage.value = if (isRetry) "Re-establishing RFCOMM (${retryCount}/$MAX_AUTO_RETRIES)…" else "Opening secure SPP channel…"
+        _systemEvents.tryEmit(if (isRetry) "Reconnecting to ${deviceUi.name}…" else "Connecting to ${deviceUi.name}…")
 
         connectJob = scope.launch {
             try {
-                val remote = bluetoothAdapter?.getRemoteDevice(deviceUi.address)
-                    ?: throw IOException("Bluetooth adapter missing")
-
-                runCatching { bluetoothAdapter.cancelDiscovery() }
-
+                runCatching { bluetoothAdapter?.cancelDiscovery() }
                 val newSocket = withTimeout(CONNECT_TIMEOUT_MS) {
                     openRfcommSocketWithFallback(remote)
                 }
 
+                _connectionStage.value = "Handshaking serial stream…"
                 socket = newSocket
                 outputStream = newSocket.outputStream
                 inputStream = newSocket.inputStream
+                _connectedSinceMs.value = System.currentTimeMillis()
+                _connectingAddress.value = null
+                _connectionStage.value = "Live SPP serial link"
                 _connectionStatus.value = ConnectionStatus.CONNECTED
+                retryCount = 0
                 _connectedEvent.emit(deviceUi)
-                _systemEvents.emit("Connected to ${deviceUi.name}")
+                _systemEvents.emit("Linked to ${deviceUi.name}")
                 startReaderLoop()
             } catch (ex: Exception) {
                 cleanupSocket()
+                _connectingAddress.value = null
+                _connectedSinceMs.value = null
+                _connectionStage.value = null
                 _connectionStatus.value = ConnectionStatus.DISCONNECTED
                 _connectedName.value = null
                 _connectedAddress.value = null
                 val msg = when {
-                    ex.message?.contains("Timed out", ignoreCase = true) == true -> "Connection timed out — is the RC car powered on?"
-                    ex.message?.contains("read failed", ignoreCase = true) == true -> "Module refused SPP link — pair it in Bluetooth settings first."
-                    else -> "Connection failed: ${ex.message ?: "Device unreachable"}"
+                    ex.message?.contains("Timed out", ignoreCase = true) == true -> "Timed out — verify car battery & fast-blinking LED."
+                    ex.message?.contains("read failed", ignoreCase = true) == true -> "Module refused SPP link — re-pair in BT SETTINGS."
+                    else -> "Link failed: ${ex.message ?: "Device unreachable"}"
                 }
                 _systemEvents.emit(msg)
             }
         }
     }
 
-    /**
-     * Attempts standard secure SPP first, then insecure SPP, then direct RFCOMM channel 1
-     * for maximum compatibility with HC-05 / HC-06 / JDY-31 / ESP32 Classic modules.
-     */
     @SuppressLint("MissingPermission")
     private suspend fun openRfcommSocketWithFallback(remote: BluetoothDevice): BluetoothSocket =
         withContext(Dispatchers.IO) {
             // Strategy 1: Secure SPP UUID
             runCatching {
+                _connectionStage.value = "Trying secure RFCOMM…"
                 val s = remote.createRfcommSocketToServiceRecord(SPP_UUID)
                 s.connect()
                 return@withContext s
-            }.onFailure {
-                // ignore and try next strategy
             }
 
-            // Strategy 2: Insecure SPP UUID (common fix for HC-05/06 on Android 12–15)
+            // Strategy 2: Insecure SPP UUID (fixes HC-05/06 on Android 12–15)
             runCatching {
+                _connectionStage.value = "Trying insecure SPP mode…"
                 val s = remote.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
                 s.connect()
                 return@withContext s
-            }.onFailure {
-                // ignore and try channel 1
             }
 
             // Strategy 3: Reflection RFCOMM channel 1 fallback
+            _connectionStage.value = "Trying direct RFCOMM ch.1…"
             val method = remote.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
             val fallbackSocket = method.invoke(remote, 1) as BluetoothSocket
             try {
@@ -377,23 +474,68 @@ class BluetoothSppManager(private val context: Context) {
                         stream.flush()
                     }
                 } catch (_: IOException) {
-                    disconnect("Link lost while transmitting")
+                    handleUnexpectedDrop()
                 }
             }
         }
     }
 
-    fun disconnect(reason: String = "Disconnected", silent: Boolean = false) {
+    fun disconnect(
+        reason: String = "Disconnected",
+        silent: Boolean = false,
+        sendStopToken: String? = "S",
+    ) {
+        userRequestedDisconnect = true
         connectJob?.cancel()
         connectJob = null
         readerJob?.cancel()
         readerJob = null
+
+        // Safety failsafe: flush a STOP packet before closing socket so RC car halts immediately
+        val stream = outputStream
+        if (sendStopToken != null && stream != null) {
+            runCatching {
+                stream.write(sendStopToken.toByteArray(Charsets.UTF_8))
+                stream.flush()
+            }
+        }
+
         cleanupSocket()
+        _connectingAddress.value = null
+        _connectedSinceMs.value = null
+        _connectionStage.value = null
         _connectionStatus.value = ConnectionStatus.DISCONNECTED
         _connectedName.value = null
         _connectedAddress.value = null
         if (!silent) {
             _systemEvents.tryEmit(reason)
+        }
+    }
+
+    private fun handleUnexpectedDrop() {
+        val prev = lastAttemptedDevice
+        val wasConnected = _connectionStatus.value == ConnectionStatus.CONNECTED
+        readerJob?.cancel()
+        readerJob = null
+        cleanupSocket()
+        _connectedSinceMs.value = null
+        _connectionStatus.value = ConnectionStatus.DISCONNECTED
+
+        if (wasConnected && !userRequestedDisconnect && prev != null && retryCount < MAX_AUTO_RETRIES && isBluetoothEnabled()) {
+            retryCount++
+            scope.launch {
+                _connectionStage.value = "Signal lost — auto-retrying ($retryCount/$MAX_AUTO_RETRIES)…"
+                delay(1200L * retryCount)
+                if (!userRequestedDisconnect && _connectionStatus.value == ConnectionStatus.DISCONNECTED) {
+                    connectTo(prev, isRetry = true)
+                }
+            }
+        } else {
+            _connectingAddress.value = null
+            _connectionStage.value = null
+            _connectedName.value = null
+            _connectedAddress.value = null
+            _systemEvents.tryEmit("Link lost — move closer and tap Reconnect")
         }
     }
 
@@ -426,8 +568,8 @@ class BluetoothSppManager(private val context: Context) {
             } catch (_: IOException) {
                 // Socket closed
             } finally {
-                if (_connectionStatus.value == ConnectionStatus.CONNECTED) {
-                    disconnect("Remote device disconnected")
+                if (_connectionStatus.value == ConnectionStatus.CONNECTED && !userRequestedDisconnect) {
+                    handleUnexpectedDrop()
                 }
             }
         }
@@ -463,7 +605,7 @@ class BluetoothSppManager(private val context: Context) {
 
     fun release() {
         stopScan()
-        disconnect(silent = true)
+        disconnect(silent = true, sendStopToken = "S")
         if (receiverRegistered) {
             runCatching { context.unregisterReceiver(discoveryReceiver) }
             receiverRegistered = false

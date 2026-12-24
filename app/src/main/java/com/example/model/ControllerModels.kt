@@ -66,6 +66,8 @@ data class BluetoothDeviceUi(
     val name: String,
     val address: String,
     val isBonded: Boolean,
+    val rssi: Int? = null,
+    val chipTag: String? = null,
 )
 
 data class LogEntry(
@@ -136,10 +138,14 @@ data class ControllerUiState(
     val isBluetoothEnabled: Boolean = false,
     val hasBluetoothPermissions: Boolean = false,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
+    val connectionStage: String? = null,
     val connectedDeviceName: String? = null,
     val connectedDeviceAddress: String? = null,
+    val connectedSinceMs: Long? = null,
+    val connectedDurationSec: Int = 0,
     val lastDeviceName: String? = null,
     val lastDeviceAddress: String? = null,
+    val connectingAddress: String? = null,
     val pairedDevices: List<BluetoothDeviceUi> = emptyList(),
     val discoveredDevices: List<BluetoothDeviceUi> = emptyList(),
     val isScanning: Boolean = false,
@@ -148,6 +154,7 @@ data class ControllerUiState(
     // Logs
     val logs: List<LogEntry> = emptyList(),
     val txPacketCount: Int = 0,
+    val rxPacketCount: Int = 0,
 ) {
     val effectiveLeftPressed: Boolean get() = leftPressed || (gyroEnabled && tiltSteerDirection < 0)
     val effectiveRightPressed: Boolean get() = rightPressed || (gyroEnabled && tiltSteerDirection > 0)
