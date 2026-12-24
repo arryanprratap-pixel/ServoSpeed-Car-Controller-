@@ -661,6 +661,45 @@ $('cfg-save').addEventListener('click', () => {
   showToast('Command map saved');
 });
 
+// PWA Service Worker & Install App flow
+let deferredInstallPrompt = null;
+const installBtn = $('btn-install-app');
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (installBtn) installBtn.classList.remove('hidden');
+  showToast('Tap Menu → Install App');
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  if (installBtn) installBtn.classList.add('hidden');
+  showToast('ApexRC installed!');
+  addLog('SYS', 'App installed to home screen');
+});
+
+if (installBtn) {
+  installBtn.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) {
+      showToast('Use browser menu → Add to Home Screen');
+      return;
+    }
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    if (outcome === 'accepted') {
+      installBtn.classList.add('hidden');
+    }
+    deferredInstallPrompt = null;
+  });
+}
+
 // Boot
 renderSpeedUi();
 updateBtBadge();

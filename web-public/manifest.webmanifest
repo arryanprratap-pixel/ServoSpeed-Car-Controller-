@@ -1,0 +1,27 @@
+{
+  "name": "ApexRC Car Controller",
+  "short_name": "ApexRC",
+  "description": "Bluetooth RC car controller with dual glow pads, tilt steering, serial terminal, and 0-255 PWM / 0-10 speed control.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#010403",
+  "theme_color": "#010403",
+  "categories": ["utilities", "games"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
