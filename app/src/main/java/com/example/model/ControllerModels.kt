@@ -118,11 +118,14 @@ data class ControllerUiState(
     val steerSensitivity: Float = 0.55f, // 0.2..1.0
     val autoStopOnRelease: Boolean = true,
     val keepScreenOn: Boolean = true,
+    val autoReconnect: Boolean = true,
     val simulationMode: Boolean = false,
     val commandConfig: CommandConfig = CommandConfig(),
 
     // UI overlays
     val isDrawerOpen: Boolean = false,
+    val showBtPermissionDialog: Boolean = false,
+    val btPermissionPermanentlyDenied: Boolean = false,
     val showBtNotEnabledDialog: Boolean = false,
     val showDevicePickerDialog: Boolean = false,
     val showTerminalDialog: Boolean = false,
@@ -135,6 +138,8 @@ data class ControllerUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectedDeviceName: String? = null,
     val connectedDeviceAddress: String? = null,
+    val lastDeviceName: String? = null,
+    val lastDeviceAddress: String? = null,
     val pairedDevices: List<BluetoothDeviceUi> = emptyList(),
     val discoveredDevices: List<BluetoothDeviceUi> = emptyList(),
     val isScanning: Boolean = false,

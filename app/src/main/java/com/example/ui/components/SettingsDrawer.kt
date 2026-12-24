@@ -91,6 +91,7 @@ fun SettingsDrawerOverlay(
     onSensitivityChange: (Float) -> Unit,
     onAutoStopChange: (Boolean) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
+    onAutoReconnectChange: (Boolean) -> Unit,
     onSimulationModeChange: (Boolean) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -309,6 +310,12 @@ fun SettingsDrawerOverlay(
                                         checked = state.keepScreenOn,
                                         testTag = "setting_keep_screen_switch",
                                         onCheckedChange = onKeepScreenOnChange,
+                                    )
+                                    CompactSwitchRow(
+                                        label = strings.autoReconnect,
+                                        checked = state.autoReconnect,
+                                        testTag = "setting_auto_reconnect_switch",
+                                        onCheckedChange = onAutoReconnectChange,
                                     )
                                     CompactSwitchRow(
                                         label = strings.localMonitorMode,

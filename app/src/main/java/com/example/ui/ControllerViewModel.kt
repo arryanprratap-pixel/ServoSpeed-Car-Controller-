@@ -59,15 +59,12 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<ControllerUiState> = _uiState.asStateFlow()
 
+    private var launchOnboardingStarted = false
+
     init {
         tiltSensorManager.setSensitivity(_uiState.value.steerSensitivity)
         observeBluetooth()
         appendLog("SYS", "ApexRC ready • Speed ${_uiState.value.speedPwm}/255 (Lv ${_uiState.value.speedLevel10}/10)")
-
-        // Match Screenshot 1 behavior: notify smoothly if Bluetooth is off on a BT-capable device
-        if (bluetoothManager.isBluetoothSupported() && !bluetoothManager.isBluetoothEnabled()) {
-            _uiState.update { it.copy(showBtNotEnabledDialog = true) }
-        }
     }
 
     private fun buildInitialState(): ControllerUiState {
@@ -81,6 +78,9 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             steerSensitivity = saved.steerSensitivity,
             autoStopOnRelease = saved.autoStopOnRelease,
             keepScreenOn = saved.keepScreenOn,
+            autoReconnect = saved.autoReconnect,
+            lastDeviceName = saved.lastDeviceName,
+            lastDeviceAddress = saved.lastDeviceAddress,
             speedScaleMode = saved.speedScaleMode,
             speedPwm = saved.speedPwm,
             speedLevel10 = pwmToLevel10(saved.speedPwm),
@@ -89,6 +89,75 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
             isBluetoothEnabled = bluetoothManager.isBluetoothEnabled(),
             hasBluetoothPermissions = bluetoothManager.hasRequiredPermissions(),
         )
+    }
+
+    /**
+     * Called once when MainActivity starts so the real Android Bluetooth permission
+     * prompt (Android 12+) appears FIRST, followed by Enable Bluetooth if BT is OFF,
+     * and finally auto-reconnect to the last RC car or show the device picker.
+     */
+    fun onFirstLaunchCheck(requestSystemPermissions: () -> Unit) {
+        if (launchOnboardingStarted) return
+        launchOnboardingStarted = true
+        refreshBluetoothState()
+
+        if (!bluetoothManager.isBluetoothSupported()) {
+            appendLog("SYS", "Bluetooth radio unavailable on this device")
+            return
+        }
+
+        if (!bluetoothManager.hasRequiredPermissions()) {
+            // Immediately invoke Android's Bluetooth Allow permission prompt first
+            requestSystemPermissions()
+        } else if (!bluetoothManager.isBluetoothEnabled()) {
+            _uiState.update { it.copy(showBtNotEnabledDialog = true) }
+        } else {
+            bluetoothManager.refreshPairedDevices()
+            maybeAutoReconnect()
+        }
+    }
+
+    fun onPermissionsResult(granted: Boolean, permanentlyDenied: Boolean) {
+        refreshBluetoothState()
+        if (granted) {
+            _uiState.update {
+                it.copy(
+                    showBtPermissionDialog = false,
+                    btPermissionPermanentlyDenied = false,
+                )
+            }
+            if (!bluetoothManager.isBluetoothEnabled()) {
+                _uiState.update { it.copy(showBtNotEnabledDialog = true) }
+            } else {
+                bluetoothManager.refreshPairedDevices()
+                if (!maybeAutoReconnect()) {
+                    _uiState.update { it.copy(showDevicePickerDialog = true) }
+                }
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    showBtPermissionDialog = true,
+                    btPermissionPermanentlyDenied = permanentlyDenied,
+                )
+            }
+            appendLog("SYS", "Bluetooth permission denied")
+        }
+    }
+
+    private fun maybeAutoReconnect(): Boolean {
+        val s = _uiState.value
+        if (!s.autoReconnect || s.lastDeviceAddress.isNullOrBlank()) return false
+        if (s.connectionStatus == ConnectionStatus.CONNECTED || s.connectionStatus == ConnectionStatus.CONNECTING) {
+            return true
+        }
+        val target = BluetoothDeviceUi(
+            name = s.lastDeviceName ?: "RC Car",
+            address = s.lastDeviceAddress,
+            isBonded = true,
+        )
+        bluetoothManager.connectTo(target)
+        return true
     }
 
     private fun observeBluetooth() {
@@ -129,6 +198,22 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             bluetoothManager.isScanning.collect { scanning ->
                 _uiState.update { it.copy(isScanning = scanning) }
+            }
+        }
+        viewModelScope.launch {
+            bluetoothManager.adapterEnabled.collect { enabled ->
+                _uiState.update { it.copy(isBluetoothEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            bluetoothManager.connectedEvent.collect { device ->
+                prefs.saveLastDevice(device.name, device.address)
+                _uiState.update {
+                    it.copy(
+                        lastDeviceName = device.name,
+                        lastDeviceAddress = device.address,
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -571,6 +656,23 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(keepScreenOn = enabled) }
     }
 
+    fun setAutoReconnect(enabled: Boolean) {
+        prefs.saveBoolean("auto_reconnect", enabled)
+        _uiState.update { it.copy(autoReconnect = enabled) }
+    }
+
+    fun dismissBtPermissionDialog() {
+        _uiState.update { it.copy(showBtPermissionDialog = false) }
+    }
+
+    fun reconnectLastDevice() {
+        val s = _uiState.value
+        val addr = s.lastDeviceAddress ?: return
+        val name = s.lastDeviceName ?: "RC Car"
+        _uiState.update { it.copy(showDevicePickerDialog = false) }
+        bluetoothManager.connectTo(BluetoothDeviceUi(name = name, address = addr, isBonded = true))
+    }
+
     fun setSimulationMode(enabled: Boolean) {
         if (enabled) {
             bluetoothManager.disconnect(silent = true)
@@ -603,7 +705,9 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
         val s = _uiState.value
         if (!s.isBluetoothSupported) {
             _uiState.update { it.copy(showDevicePickerDialog = true) }
-            showTransientStatus("Bluetooth hardware unavailable — use Local Preview Mode")
+            showTransientStatus("Bluetooth hardware unavailable on this device")
+        } else if (!s.hasBluetoothPermissions) {
+            _uiState.update { it.copy(showBtPermissionDialog = true) }
         } else if (!s.isBluetoothEnabled) {
             _uiState.update { it.copy(showBtNotEnabledDialog = true) }
         } else {

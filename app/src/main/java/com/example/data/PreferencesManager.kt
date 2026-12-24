@@ -15,6 +15,9 @@ data class SavedSettings(
     val steerSensitivity: Float,
     val autoStopOnRelease: Boolean,
     val keepScreenOn: Boolean,
+    val autoReconnect: Boolean,
+    val lastDeviceName: String?,
+    val lastDeviceAddress: String?,
     val speedScaleMode: SpeedScaleMode,
     val speedPwm: Int,
     val commandConfig: CommandConfig,
@@ -43,6 +46,9 @@ class PreferencesManager(context: Context) {
             steerSensitivity = prefs.getFloat("steer_sensitivity", 0.55f),
             autoStopOnRelease = prefs.getBoolean("auto_stop", true),
             keepScreenOn = prefs.getBoolean("keep_screen_on", true),
+            autoReconnect = prefs.getBoolean("auto_reconnect", true),
+            lastDeviceName = prefs.getString("last_bt_name", null),
+            lastDeviceAddress = prefs.getString("last_bt_addr", null),
             speedScaleMode = speedMode,
             speedPwm = prefs.getInt("speed_pwm", 180).coerceIn(0, 255),
             commandConfig = CommandConfig(
@@ -60,6 +66,13 @@ class PreferencesManager(context: Context) {
                 useClassicScale10Chars = prefs.getBoolean("classic_10", true),
             ),
         )
+    }
+
+    fun saveLastDevice(name: String, address: String) {
+        prefs.edit()
+            .putString("last_bt_name", name)
+            .putString("last_bt_addr", address)
+            .apply()
     }
 
     fun saveBoolean(key: String, value: Boolean) {

@@ -3,7 +3,9 @@ package com.example
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -14,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.core.app.ActivityCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -56,28 +59,44 @@ class MainActivity : ComponentActivity() {
                 applyImmersiveFullscreen()
             }
 
+            // Launcher to turn on Bluetooth adapter
             val enableBtLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult(),
             ) {
                 viewModel.onBluetoothEnableResult(viewModel.bluetoothManager.isBluetoothEnabled())
             }
 
+            // Launcher for first-launch Bluetooth runtime permissions (Android 12+ Nearby Devices)
             val btPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions(),
+            ) { result ->
+                val granted = viewModel.bluetoothManager.hasRequiredPermissions()
+                val deniedPerms = result.filterValues { !it }.keys
+                val permanentlyDenied = !granted && deniedPerms.any { perm ->
+                    !ActivityCompat.shouldShowRequestPermissionRationale(this@MainActivity, perm)
+                }
+                viewModel.onPermissionsResult(
+                    granted = granted,
+                    permanentlyDenied = permanentlyDenied,
+                )
+            }
+
+            // Launcher for device discovery scan permissions (includes API 24-30 legacy location)
+            val scanPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions(),
             ) {
                 viewModel.refreshBluetoothState()
-                if (viewModel.bluetoothManager.hasRequiredPermissions()) {
-                    if (!viewModel.bluetoothManager.isBluetoothEnabled()) {
-                        runCatching {
-                            enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                        }.onFailure {
-                            viewModel.onBluetoothEnableResult(false)
-                        }
-                    } else {
-                        viewModel.onBluetoothEnableResult(true)
-                    }
+                if (viewModel.bluetoothManager.hasScanPermissions()) {
+                    viewModel.startDeviceScan()
+                }
+            }
+
+            val requestBluetoothPermissions: () -> Unit = {
+                val needed = viewModel.bluetoothManager.requiredRuntimePermissions()
+                if (needed.isNotEmpty() && !viewModel.bluetoothManager.hasRequiredPermissions()) {
+                    btPermissionLauncher.launch(needed)
                 } else {
-                    viewModel.onBluetoothEnableResult(false)
+                    viewModel.onPermissionsResult(granted = true, permanentlyDenied = false)
                 }
             }
 
@@ -96,12 +115,50 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val scanWithPermissions: () -> Unit = {
+                val needed = viewModel.bluetoothManager.requiredScanPermissions()
+                if (needed.isNotEmpty() && !viewModel.bluetoothManager.hasScanPermissions()) {
+                    scanPermissionLauncher.launch(needed)
+                } else {
+                    viewModel.startDeviceScan()
+                }
+            }
+
+            val openBluetoothSettings: () -> Unit = {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                }
+            }
+
+            val openAppSettings: () -> Unit = {
+                runCatching {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", packageName, null),
+                        ),
+                    )
+                }
+            }
+
+            // Trigger real Bluetooth permission prompt FIRST on app startup
+            LaunchedEffect(Unit) {
+                viewModel.onFirstLaunchCheck(requestSystemPermissions = requestBluetoothPermissions)
+            }
+
             // Close active drawer/dialog cleanly on system back gesture
-            BackHandler(enabled = state.isDrawerOpen || state.showTerminalDialog || state.showDevicePickerDialog || state.showBtNotEnabledDialog) {
+            BackHandler(
+                enabled = state.isDrawerOpen ||
+                    state.showTerminalDialog ||
+                    state.showDevicePickerDialog ||
+                    state.showBtNotEnabledDialog ||
+                    state.showBtPermissionDialog,
+            ) {
                 when {
                     state.showTerminalDialog -> viewModel.setTerminalDialogVisible(false)
                     state.showDevicePickerDialog -> viewModel.dismissDevicePickerDialog()
                     state.showBtNotEnabledDialog -> viewModel.dismissBtNotEnabledDialog()
+                    state.showBtPermissionDialog -> viewModel.dismissBtPermissionDialog()
                     state.isDrawerOpen -> viewModel.setDrawerOpen(false)
                 }
             }
@@ -110,7 +167,11 @@ class MainActivity : ComponentActivity() {
                 CarControllerScreen(
                     state = state,
                     viewModel = viewModel,
+                    onRequestBluetoothPermissions = requestBluetoothPermissions,
                     onRequestEnableBluetooth = requestEnableBluetooth,
+                    onScanWithPermissions = scanWithPermissions,
+                    onOpenBluetoothSettings = openBluetoothSettings,
+                    onOpenAppSettings = openAppSettings,
                 )
             }
         }

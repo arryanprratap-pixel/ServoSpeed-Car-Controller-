@@ -179,7 +179,118 @@ fun BluetoothNotEnabledDialog(
 }
 
 /**
- * Bluetooth SPP Device Picker & Scanner (HC-05 / HC-06 / ESP32) with optional Local Preview Mode.
+ * Permission rationale / retry dialog styled to match Screenshot 1.
+ */
+@Composable
+fun BluetoothPermissionDialog(
+    strings: UiStrings,
+    permanentlyDenied: Boolean,
+    onCancel: () -> Unit,
+    onAllowOrSettings: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val accent = LocalControllerColors.current
+
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .widthIn(min = 320.dp, max = 520.dp)
+                .fillMaxWidth(0.68f)
+                .testTag("bt_permission_dialog"),
+            shape = RoundedCornerShape(10.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, accent.panelBorder),
+            shadowElevation = 20.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(colors.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BluetoothSearching,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = strings.btPermissionTitle,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 20.sp),
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    text = strings.btPermissionBody,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(Modifier.height(22.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onCancel,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("bt_perm_cancel_button"),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, accent.panelBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
+                    ) {
+                        Text(
+                            text = strings.cancel,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    Button(
+                        onClick = onAllowOrSettings,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("bt_perm_allow_button"),
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text(
+                            text = if (permanentlyDenied) strings.openSettings else strings.allow,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Bluetooth SPP Device Picker & Scanner (HC-05 / HC-06 / ESP32) with Reconnect & System BT Settings.
  */
 @Composable
 fun BluetoothDevicePickerDialog(
@@ -187,9 +298,10 @@ fun BluetoothDevicePickerDialog(
     strings: UiStrings,
     onDismiss: () -> Unit,
     onScan: () -> Unit,
+    onOpenBtSettings: () -> Unit,
+    onReconnectLast: () -> Unit,
     onSelectDevice: (BluetoothDeviceUi) -> Unit,
     onDisconnect: () -> Unit,
-    onEnableSimulation: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val accent = LocalControllerColors.current
@@ -242,7 +354,7 @@ fun BluetoothDevicePickerDialog(
                     }
                 }
 
-                // Active link banner
+                // Active link or last-used module reconnect banner
                 if (state.isConnectedOrSim || state.connectionStatus == ConnectionStatus.CONNECTING) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -274,6 +386,47 @@ fun BluetoothDevicePickerDialog(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = accent.danger),
                             ) {
                                 Text(strings.disconnect, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
+                } else if (!state.lastDeviceAddress.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surfaceVariant,
+                        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = state.lastDeviceName ?: "Last RC Car",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = state.lastDeviceAddress,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                            Button(
+                                onClick = onReconnectLast,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primary,
+                                    contentColor = Color.White,
+                                ),
+                            ) {
+                                Text(
+                                    text = strings.reconnectLast,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                )
                             }
                         }
                     }
@@ -328,22 +481,22 @@ fun BluetoothDevicePickerDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     OutlinedButton(
-                        onClick = onEnableSimulation,
+                        onClick = onOpenBtSettings,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("enable_sim_mode_button"),
+                            .testTag("bt_system_settings_button"),
                         border = BorderStroke(1.dp, accent.panelBorder),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
+                            imageVector = Icons.Rounded.Bluetooth,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = strings.simulatedLabel,
+                            text = strings.btSettings,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                         )

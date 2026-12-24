@@ -33,6 +33,7 @@ import com.example.model.ControllerUiState
 import com.example.ui.components.AuxiliaryActionButton
 import com.example.ui.components.BluetoothDevicePickerDialog
 import com.example.ui.components.BluetoothNotEnabledDialog
+import com.example.ui.components.BluetoothPermissionDialog
 import com.example.ui.components.FunctionKeyDock
 import com.example.ui.components.MomentaryHornButton
 import com.example.ui.components.SettingsDrawerOverlay
@@ -42,21 +43,21 @@ import com.example.ui.components.TerminalAndCommandsDialog
 import com.example.ui.components.ThrottleGlowPad
 import com.example.ui.components.TopLeftControlCluster
 import com.example.ui.components.TopRightControlCluster
-import com.example.ui.theme.LocalControllerColors
 
 /**
  * Full edge-to-edge responsive landscape RC Car Controller HUD.
- * faithfully matches the three reference screenshots while embedding the
- * requested dual 0-255 PWM / 0-10 scrollable Motor Speed Controller in the center cockpit.
  */
 @Composable
 fun CarControllerScreen(
     state: ControllerUiState,
     viewModel: ControllerViewModel,
+    onRequestBluetoothPermissions: () -> Unit,
     onRequestEnableBluetooth: () -> Unit,
+    onScanWithPermissions: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
+    onOpenAppSettings: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val accent = LocalControllerColors.current
     val strings = remember(state.language) { localizedStrings(state.language) }
     val view = LocalView.current
 
@@ -259,10 +260,26 @@ fun CarControllerScreen(
             onSensitivityChange = viewModel::setSteerSensitivity,
             onAutoStopChange = viewModel::setAutoStopOnRelease,
             onKeepScreenOnChange = viewModel::setKeepScreenOn,
+            onAutoReconnectChange = viewModel::setAutoReconnect,
             onSimulationModeChange = viewModel::setSimulationMode,
         )
 
         // Dialogs
+        if (state.showBtPermissionDialog) {
+            BluetoothPermissionDialog(
+                strings = strings,
+                permanentlyDenied = state.btPermissionPermanentlyDenied,
+                onCancel = viewModel::dismissBtPermissionDialog,
+                onAllowOrSettings = {
+                    if (state.btPermissionPermanentlyDenied) {
+                        onOpenAppSettings()
+                    } else {
+                        onRequestBluetoothPermissions()
+                    }
+                },
+            )
+        }
+
         if (state.showBtNotEnabledDialog) {
             BluetoothNotEnabledDialog(
                 strings = strings,
@@ -276,13 +293,11 @@ fun CarControllerScreen(
                 state = state,
                 strings = strings,
                 onDismiss = viewModel::dismissDevicePickerDialog,
-                onScan = viewModel::startDeviceScan,
+                onScan = onScanWithPermissions,
+                onOpenBtSettings = onOpenBluetoothSettings,
+                onReconnectLast = viewModel::reconnectLastDevice,
                 onSelectDevice = viewModel::connectToDevice,
                 onDisconnect = viewModel::disconnectDevice,
-                onEnableSimulation = {
-                    viewModel.setSimulationMode(true)
-                    viewModel.dismissDevicePickerDialog()
-                },
             )
         }
 
