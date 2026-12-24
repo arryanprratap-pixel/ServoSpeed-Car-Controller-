@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">ApexRC</string>
+    <string name="cd_rear_light">Rear beam light</string>
+    <string name="cd_headlights">Headlights</string>
+    <string name="cd_parking_brake">Parking brake</string>
+    <string name="cd_hazard_lights">Hazard lights</string>
+    <string name="cd_command_status">Active drive command</string>
+    <string name="cd_bt_connection">Bluetooth connection</string>
+    <string name="cd_settings_menu">Open settings drawer</string>
+    <string name="cd_command_terminal">Command codes and terminal</string>
+    <string name="cd_drift_boost">Drift turbo boost</string>
+    <string name="cd_horn">Horn</string>
+    <string name="cd_tilt_steering">Gyro tilt steering</string>
+    <string name="cd_drive_forward">Drive forward</string>
+    <string name="cd_drive_reverse">Drive reverse</string>
+    <string name="cd_steer_left">Steer left</string>
+    <string name="cd_steer_right">Steer right</string>
+    <string name="cd_toggle_dock">Toggle function bar</string>
+    <string name="cd_close_drawer">Close settings</string>
+    <string name="cd_speed_decrease">Decrease motor speed</string>
+    <string name="cd_speed_increase">Increase motor speed</string>
+</resources>

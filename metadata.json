@@ -1,0 +1,6 @@
+{
+  "name": "ApexRC",
+  "description": "Bluetooth RC car controller with dual glow pads, tilt steering, collapsible F1-F4 dock, command terminal, and scrollable 0-255 PWM / 0-10 motor speed control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

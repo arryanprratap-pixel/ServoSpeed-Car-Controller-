@@ -1,0 +1,31 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Obsidian-Emerald Dark Palette (matching reference controller screenshots)
+val ObsidianVoid = Color(0xFF010403)
+val DeepTealSurface = Color(0xFF061B18)
+val DeepTealPanel = Color(0xFF08211D)
+val DeepTealElevated = Color(0xFF0C2A25)
+val DeepTealBorder = Color(0xFF173D36)
+val EmeraldPrimary = Color(0xFF24CE96)
+val EmeraldBright = Color(0xFF3BF0B4)
+val EmeraldDim = Color(0xFF127A58)
+val EmeraldGlowOuter = Color(0xFF0E684B)
+val EmeraldGlowInner = Color(0xFF020B09)
+val EmeraldMutedTrack = Color(0xFF1E3F39)
+val PureWhite = Color(0xFFF4FAF8)
+val MistText = Color(0xFF9AC2B7)
+val MutedText = Color(0xFF5D847B)
+val DangerRed = Color(0xFFFF5A5F)
+val AmberWarn = Color(0xFFFFB020)
+
+// Mist-Emerald Light Palette (for Dark Mode toggle = OFF)
+val MistBackground = Color(0xFFEDF6F3)
+val LightSurface = Color(0xFFFFFFFF)
+val LightPanel = Color(0xFFE0EFEA)
+val LightElevated = Color(0xFFD2E7DF)
+val LightBorder = Color(0xFFAACDC2)
+val EmeraldDarkPrimary = Color(0xFF0A8F65)
+val InkDark = Color(0xFF07211C)
+val InkMuted = Color(0xFF3A6258)
