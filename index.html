@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#010403" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>ApexRC — Car Controller</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/web-src/style.css" />
+  </head>
+  <body>
+    <div id="app" class="controller-root">
+      <!-- Top-left utility cluster -->
+      <header class="hud-top-left" aria-label="Vehicle controls">
+        <button id="btn-rear-light" class="hud-circle" title="Rear beam light" aria-label="Rear beam light">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M5 12h4m-4-4h3m-3 8h3M11 7c4.5 0 8 2.2 8 5s-3.5 5-8 5V7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-headlight" class="hud-circle" title="Headlights" aria-label="Headlights">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M3 8h4M3 12h4M3 16h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 6.5c5.2 0 9 2.4 9 5.5s-3.8 5.5-9 5.5v-11z" fill="currentColor"/></svg>
+        </button>
+        <button id="btn-park" class="hud-circle hud-letter" title="Parking brake" aria-label="Parking brake">P</button>
+        <button id="btn-hazard" class="hud-circle" title="Hazard lights" aria-label="Hazard lights">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M12 4L3 20h18L12 4z" fill="currentColor"/><path d="M12 10v4M12 17h.01" stroke="#010403" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-cmd-badge" class="hud-cmd-pill" title="Active command" aria-label="Active drive command">
+          <span class="cmd-swap-circle">⇄</span>
+          <span id="cmd-token" class="cmd-token stop">S</span>
+        </button>
+      </header>
+
+      <!-- Transient feedback toast -->
+      <div id="toast" class="hud-toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- Top-right utility cluster -->
+      <div class="hud-top-right">
+        <div class="hud-top-right-row">
+          <button id="btn-bt" class="hud-circle bt-btn" title="Bluetooth connection" aria-label="Bluetooth connection">
+            <svg viewBox="0 0 24 24" class="icon"><path d="M7 7l10 10-5 5V2l5 5L7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span id="bt-badge" class="bt-status-badge disconnected">✕</span>
+          </button>
+          <button id="btn-menu" class="hud-circle" title="Settings menu" aria-label="Open settings drawer">
+            <svg viewBox="0 0 24 24" class="icon"><path d="M4 7h10M4 12h16M8 17h10" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+        <button id="btn-terminal" class="hud-circle" title="Serial terminal and command codes" aria-label="Open serial terminal">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 5l-4 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+
+      <!-- Main Driving Area -->
+      <main class="hud-main">
+        <!-- Left Pad: Forward / Reverse -->
+        <section class="pad-group pad-group-left">
+          <button id="btn-drift" class="aux-circle aux-drift" title="Drift boost" aria-label="Toggle drift boost">
+            <svg viewBox="0 0 24 24" class="icon"><circle cx="12" cy="14" r="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6M9 14h6M4 7l3 2M7 4l2 3M17 19h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+          </button>
+          <div id="throttle-pad" class="glow-pad" role="group" aria-label="Throttle control">
+            <div class="pad-zone pad-top" data-drive="F">
+              <svg viewBox="0 0 48 48" class="chevron"><path d="M12 30l12-12 12 12" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <div class="pad-divider-h"></div>
+            <div class="pad-zone pad-bottom" data-drive="B">
+              <svg viewBox="0 0 48 48" class="chevron"><path d="M12 18l12 12 12-12" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+          </div>
+        </section>
+
+        <!-- Center Cockpit: Dual 0-255 PWM / 0-10 Scrollable Motor Speed Controller -->
+        <section class="speed-panel" aria-label="Motor speed controller">
+          <div class="speed-header">
+            <div class="speed-label-row">
+              <span data-i18n="speedLabel" class="speed-label">SPEED</span>
+              <span id="boost-chip" class="boost-chip hidden">BOOST</span>
+            </div>
+            <div class="scale-switch" role="tablist" aria-label="Speed scale">
+              <button id="scale-10" class="scale-chip" role="tab" aria-selected="false">0–10</button>
+              <button id="scale-255" class="scale-chip active" role="tab" aria-selected="true">0–255</button>
+            </div>
+          </div>
+
+          <div class="speed-readout-row">
+            <button id="speed-dec" class="nudge-btn" aria-label="Decrease motor speed">−</button>
+            <div class="speed-readout">
+              <div class="speed-value-line">
+                <span id="speed-val" class="speed-value">180</span>
+                <span id="speed-max" class="speed-max">/255</span>
+              </div>
+              <span id="speed-sub" class="speed-sub">Lv 7/10 • 71% PWM</span>
+            </div>
+            <button id="speed-inc" class="nudge-btn" aria-label="Increase motor speed">+</button>
+          </div>
+
+          <div class="scrubber-wrap">
+            <div id="speed-ticks" class="speed-ticks" aria-hidden="true"></div>
+            <input
+              id="speed-slider"
+              class="speed-slider"
+              type="range"
+              min="0"
+              max="255"
+              step="1"
+              value="180"
+              aria-label="Motor speed scrubber"
+            />
+          </div>
+          <div id="speed-markers" class="speed-markers">
+            <span>0</span><span>64</span><span>128</span><span>192</span><span>255</span>
+          </div>
+
+          <div id="advanced-motors" class="motor-bars hidden">
+            <div class="motor-bar">
+              <div class="motor-bar-top"><span data-i18n="leftMotor">L-MTR</span><span id="left-pwm-val">0</span></div>
+              <div class="motor-bar-track"><div id="left-pwm-fill" class="motor-bar-fill"></div></div>
+            </div>
+            <div class="motor-bar">
+              <div class="motor-bar-top"><span data-i18n="rightMotor">R-MTR</span><span id="right-pwm-val">0</span></div>
+              <div class="motor-bar-track"><div id="right-pwm-fill" class="motor-bar-fill"></div></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Pad: Left / Right Steering -->
+        <section class="pad-group pad-group-right">
+          <button id="btn-horn" class="aux-circle aux-horn" title="Horn (hold)" aria-label="Horn">
+            <svg viewBox="0 0 24 24" class="icon"><path d="M5 10v4h3l6 4V6L8 10H5z" fill="currentColor"/><path d="M17.5 9a4 4 0 010 6M19.8 6.5a7 7 0 010 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+          <button id="btn-gyro" class="aux-circle aux-gyro" title="Tilt gyro steering" aria-label="Toggle gyro tilt steering">
+            <svg viewBox="0 0 24 24" class="icon"><ellipse cx="12" cy="12" rx="9" ry="4" fill="none" stroke="currentColor" stroke-width="1.8"/><ellipse cx="12" cy="12" rx="4" ry="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+          </button>
+          <div id="steer-pad" class="glow-pad" role="group" aria-label="Steering control">
+            <div class="pad-zone pad-left" data-drive="L">
+              <svg viewBox="0 0 48 48" class="chevron"><path d="M30 12L18 24l12 12" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <div class="pad-divider-v"></div>
+            <div class="pad-zone pad-right" data-drive="R">
+              <svg viewBox="0 0 48 48" class="chevron"><path d="M18 12l12 12-12 12" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom Center Collapsible F1–F4 Dock -->
+      <footer class="hud-dock">
+        <button id="dock-toggle" class="dock-toggle" aria-label="Toggle function bar">
+          <span id="dock-chevron">⌄</span>
+        </button>
+        <div id="dock-bar" class="dock-bar">
+          <button class="fn-key" data-fn="1">F1</button>
+          <button class="fn-key" data-fn="2">F2</button>
+          <button class="fn-key" data-fn="3">F3</button>
+          <button class="fn-key" data-fn="4">F4</button>
+        </div>
+      </footer>
+
+      <!-- Left Slide-In Settings Drawer -->
+      <div id="drawer-backdrop" class="scrim hidden"></div>
+      <aside id="settings-drawer" class="drawer" aria-label="Controller settings">
+        <div class="drawer-header">
+          <h2 data-i18n="mode" class="drawer-title">Mode</h2>
+          <button id="drawer-close" class="drawer-close" aria-label="Close settings">✕</button>
+        </div>
+
+        <div class="mode-switch">
+          <button id="mode-basic" class="mode-btn active" data-i18n="basic">BASIC</button>
+          <button id="mode-advanced" class="mode-btn" data-i18n="advanced">ADVANCED</button>
+        </div>
+
+        <label class="drawer-card switch-card">
+          <span class="card-label"><span>▣</span> <span data-i18n="vibration">Vibration</span></span>
+          <input id="opt-vibration" type="checkbox" class="emerald-switch" />
+        </label>
+
+        <label class="drawer-card switch-card">
+          <span class="card-label"><span>◈</span> <span data-i18n="haptics">Haptics</span></span>
+          <input id="opt-haptics" type="checkbox" class="emerald-switch" checked />
+        </label>
+
+        <label class="drawer-card switch-card">
+          <span class="card-label"><span>◐</span> <span data-i18n="darkMode">Dark Mode</span></span>
+          <input id="opt-darkmode" type="checkbox" class="emerald-switch" checked />
+        </label>
+
+        <div class="drawer-card select-card">
+          <span class="card-label"><span>文A</span> <span data-i18n="language">Language</span></span>
+          <select id="opt-language" class="lang-select" aria-label="Language">
+            <option value="en">English</option>
+            <option value="hi">हिन्दी</option>
+            <option value="es">Español</option>
+            <option value="fr">Français</option>
+          </select>
+        </div>
+
+        <div class="drawer-card more-card">
+          <button id="more-toggle" class="more-toggle">
+            <span data-i18n="moreSettings">More Settings</span>
+            <span id="more-arrow">⌄</span>
+          </button>
+          <div id="more-body" class="more-body hidden">
+            <label class="mini-row">
+              <span data-i18n="autoStop">Auto-Stop on Release</span>
+              <input id="opt-autostop" type="checkbox" class="emerald-switch" checked />
+            </label>
+            <div class="mini-slider-row">
+              <div class="mini-row">
+                <span data-i18n="steerSensitivity">Tilt Sensitivity</span>
+                <span id="sens-val" class="mono accent">55%</span>
+              </div>
+              <input id="opt-sensitivity" type="range" min="20" max="100" value="55" class="mini-slider" />
+            </div>
+            <label class="mini-row">
+              <span data-i18n="previewMode">Local Monitor Mode</span>
+              <input id="opt-sim" type="checkbox" class="emerald-switch" />
+            </label>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Bluetooth Modal (matching Screenshot 1) -->
+      <div id="bt-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bt-modal-title">
+        <div class="modal-card">
+          <div class="modal-bt-badge">
+            <svg viewBox="0 0 24 24" class="bt-icon-dark"><path d="M7 7l10 10-5 5V2l5 5L7 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <h3 id="bt-modal-title" class="modal-title" data-i18n="btTitle">Bluetooth Connection</h3>
+          <p id="bt-modal-body" class="modal-body" data-i18n="btBody">
+            Connect directly to a BLE RC car (ESP32 / HM-10 / Nordic UART) using Web Bluetooth. Classic HC-05 modules require the Android APK.
+          </p>
+          <div class="modal-actions">
+            <button id="bt-cancel" class="btn-outline" data-i18n="cancel">CANCEL</button>
+            <button id="bt-enable" class="btn-solid" data-i18n="enable">ENABLE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Terminal & Command Map Modal -->
+      <div id="terminal-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="term-title">
+        <div class="modal-card modal-wide">
+          <div class="term-header">
+            <h3 id="term-title" class="term-title">Serial Protocol &amp; Terminal</h3>
+            <div class="scale-switch">
+              <button id="tab-log" class="scale-chip active">LIVE LOG</button>
+              <button id="tab-map" class="scale-chip">COMMAND MAP</button>
+            </div>
+            <button id="term-close" class="term-close" aria-label="Close terminal">✕</button>
+          </div>
+
+          <div id="pane-log" class="term-pane">
+            <div id="log-list" class="log-list"></div>
+            <div class="term-send-row">
+              <input id="manual-cmd" type="text" class="term-input" placeholder="e.g. F, M180, q" />
+              <button id="btn-clear-log" class="btn-outline small">CLEAR</button>
+              <button id="btn-send-cmd" class="btn-solid small">SEND</button>
+            </div>
+          </div>
+
+          <div id="pane-map" class="term-pane hidden">
+            <div class="cmd-grid">
+              <label>FWD <input id="cfg-f" maxlength="4" /></label>
+              <label>BACK <input id="cfg-b" maxlength="4" /></label>
+              <label>LEFT <input id="cfg-l" maxlength="4" /></label>
+              <label>RIGHT <input id="cfg-r" maxlength="4" /></label>
+              <label>STOP <input id="cfg-s" maxlength="4" /></label>
+              <label>FWD-L <input id="cfg-fl" maxlength="4" /></label>
+              <label>FWD-R <input id="cfg-fr" maxlength="4" /></label>
+              <label>BK-L <input id="cfg-bl" maxlength="4" /></label>
+              <label>BK-R <input id="cfg-br" maxlength="4" /></label>
+              <label>PWM Pre <input id="cfg-pre" maxlength="4" /></label>
+            </div>
+            <label class="mini-row">
+              <span>Classic 0–10 chars (0..9, q for 10)</span>
+              <input id="cfg-classic10" type="checkbox" class="emerald-switch" checked />
+            </label>
+            <div class="modal-actions">
+              <button id="cfg-reset" class="btn-outline">RESET</button>
+              <button id="cfg-save" class="btn-solid">SAVE</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/web-src/main.js"></script>
+  </body>
+</html>
